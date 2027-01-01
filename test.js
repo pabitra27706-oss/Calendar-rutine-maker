@@ -176,4 +176,33 @@ check("default state has no pre-filled day, no targets, no percentages", () => {
   assert.ok(!("targets" in s) && !("hours" in s) && !("streak" in s));
 });
 
+check("sizeMinutes parses minutes and hours alike", () => {
+  assert.strictEqual(api.sizeMinutes("~5 min"), 5);
+  assert.strictEqual(api.sizeMinutes("~90 min"), 90);
+  assert.strictEqual(api.sizeMinutes("~1 h"), 60);
+  assert.ok(api.sizeMinutes("whenever") >= 999);
+});
+
+check("smallestAction finds a thread's lightest action", () => {
+  const comm = api.THREADS.find((t) => t.id === "comm");
+  assert.strictEqual(api.smallestAction(comm).size, "~5 min");
+});
+
+check("ensureTinyOption guarantees a tiny (~15 min) option on the card", () => {
+  const big = [
+    { id: "a", actions: [{ t: "long", size: "~90 min" }, { t: "longer", size: "~1 h" }] },
+    { id: "b", actions: [{ t: "medium", size: "~45 min" }] },
+    { id: "c", actions: [{ t: "small", size: "~10 min" }, { t: "big", size: "~90 min" }] },
+  ];
+  const picked = [big[0], big[1], big[2]];
+  const acts = [big[0].actions[0], big[1].actions[0], big[2].actions[1]];
+  const out = api.ensureTinyOption(picked, acts);
+  assert.ok(out.some((a) => api.sizeMinutes(a.size) <= 15), "expected a tiny option");
+  assert.strictEqual(out[2].t, "small");
+  assert.strictEqual(acts[2].t, "big", "input array must not be mutated");
+  // already tiny: untouched
+  const fine = api.ensureTinyOption(picked, [big[2].actions[0], acts[1], acts[2]]);
+  assert.strictEqual(fine[0].t, "small");
+});
+
 console.log("\n" + passed + " checks passed");

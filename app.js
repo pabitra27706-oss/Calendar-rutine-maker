@@ -100,7 +100,9 @@
         channel: "inapp",       // inapp | notification | both
         optionCount: 3,
         nudgeCount: 8,
-        nudgeDays: 30
+        nudgeDays: 30,
+        sound: true,          // little musical blips when painting / picking
+        haptics: true         // tiny vibration ticks on a phone
       },
       today: null,        // { date, target(minutes), fired }
       lastOptions: []     // thread ids last shown
@@ -192,6 +194,38 @@
     var b = hhmmToMinutes(end);
     if (b <= a) b = a + 60;
     return a + randomInt(b - a, rng);
+  }
+
+  /* "~5 min" -> 5, "~1 h" -> 60, "~90 min" -> 90. Unknown sizes sort last. */
+  function sizeMinutes(size) {
+    if (!size) return 999;
+    var s = String(size).toLowerCase();
+    var n = parseFloat(s.replace(/[^0-9.]/g, ""));
+    if (isNaN(n)) return 999;
+    return s.indexOf("h") !== -1 ? n * 60 : n;
+  }
+
+  function smallestAction(thread) {
+    if (!thread || !thread.actions || !thread.actions.length) return null;
+    var best = thread.actions[0];
+    thread.actions.forEach(function (a) {
+      if (sizeMinutes(a.size) < sizeMinutes(best.size)) best = a;
+    });
+    return best;
+  }
+
+  /* Every card should offer at least one tiny thing (<= ~15 min), so there is
+     always something doable whatever the energy. Parallel arrays in/out. */
+  function ensureTinyOption(threads, actions) {
+    if (!threads || !threads.length || !actions) return actions;
+    var out = actions.slice();
+    var hasTiny = out.some(function (a) { return a && sizeMinutes(a.size) <= 15; });
+    if (hasTiny) return out;
+    for (var i = 0; i < threads.length; i++) {
+      var sm = smallestAction(threads[i]);
+      if (sm && sizeMinutes(sm.size) <= 15) { out[i] = sm; break; }
+    }
+    return out;
   }
 
   /* ------------------------------------------------------------- .ics out */
@@ -349,7 +383,9 @@
     keyToDate: keyToDate, prettyDate: prettyDate, pickOptions: pickOptions,
     randomTimeInWindow: randomTimeInWindow, hhmmToMinutes: hhmmToMinutes,
     minutesToHHMM: minutesToHHMM, buildDayICS: buildDayICS,
-    buildNudgeICS: buildNudgeICS, defaultState: defaultState
+    buildNudgeICS: buildNudgeICS, defaultState: defaultState,
+    sizeMinutes: sizeMinutes, smallestAction: smallestAction,
+    ensureTinyOption: ensureTinyOption
   };
   if (typeof module !== "undefined" && module.exports) module.exports = PURE;
   if (typeof root.__openYearTest !== "undefined") root.__openYear = PURE;
@@ -428,6 +464,8 @@
             btn.classList.add("has-thread");
           }
           if (entry && entry.note) btn.classList.add("has-note");
+          var dow = new Date(state.year, mi, day).getDay();
+          if (dow === 0 || dow === 6) btn.classList.add("weekend");
           if (key === todayKey) btn.classList.add("today");
           btn.appendChild(el("span", "num", String(day)));
           grid.appendChild(btn);
@@ -438,6 +476,212 @@
       host.appendChild(card);
     });
     if (typeof setupMonthObserver === "function") setupMonthObserver();
+    if (typeof renderTodayCard === "function") renderTodayCard();
+  }
+
+  /* ---- today card ---- */
+
+  function renderTodayCard() {
+    var host = $("#today-card");
+    if (!host) return;
+    var now = new Date();
+    var key = formatKey(now);
+    var entry = state.days[key];
+    var viewingToday = state.year === now.getFullYear();
+
+    host.innerHTML = "";
+    var text = el("div", "today-text");
+    text.appendChild(el("div", "today-title", prettyDate(key)));
+
+    var sub = el("div", "today-sub");
+    var subText = "Nothing marked. That's allowed — or pick an option.";
+    var color = null;
+    if (entry) {
+      if (entry.rest) subText = "Marked as rest. Enjoy it as fully as anything else.";
+      else if (entry.thread && threadById(entry.thread)) {
+        var t = threadById(entry.thread);
+        color = t.color;
+        subText = "Marked " + t.name + (entry.note ? " · " + entry.note : "");
+      } else if (entry.note) subText = entry.note;
+    }
+    if (color) {
+      var dot = el("span", "today-dot");
+      dot.style.setProperty("--c", color);
+      sub.appendChild(dot);
+    }
+    sub.appendChild(document.createTextNode(truncate(subText, 72)));
+    text.appendChild(sub);
+    host.appendChild(text);
+
+    var actions = el("div", "today-actions");
+    var openBtn = el("button", viewingToday ? null : "primary", viewingToday ? "Open today" : "Jump to today");
+    if (viewingToday) openBtn.className = "";
+    openBtn.type = "button";
+    openBtn.id = "today-open";
+    var optBtn = el("button", "primary", "Give me options");
+    optBtn.type = "button";
+    optBtn.id = "today-options";
+    actions.appendChild(openBtn);
+    actions.appendChild(optBtn);
+    host.appendChild(actions);
+  }
+
+  function truncate(s, n) {
+    s = String(s || "");
+    return s.length > n ? s.slice(0, n - 1) + "…" : s;
+  }
+
+  /* ---- little sounds: each thread is a note ---- */
+
+  var audioCtx = null;
+  var THREAD_NOTES = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66]; // C major-ish
+
+  function tone(freq, delay, dur, vol, slideTo) {
+    if (state.settings.sound === false) return;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      var t0 = audioCtx.currentTime + (delay || 0);
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t0);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(vol || 0.08, t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(t0); osc.stop(t0 + dur + 0.02);
+    } catch (e) { /* no audio — silence is fine too */ }
+  }
+
+  function playPaintSound(threadId) {
+    if (threadId === "rest") { tone(196, 0, 0.12, 0.07, 147); return; }
+    var idx = -1;
+    THREADS.forEach(function (t, i) { if (t.id === threadId) idx = i; });
+    var f = idx >= 0 ? THREAD_NOTES[idx % THREAD_NOTES.length] : 523.25;
+    tone(f, 0, 0.16, 0.07, f * 1.335); // gentle upward fifth-ish bloom
+  }
+
+  function playPickSound() {
+    tone(659.25, 0, 0.14, 0.06);
+    tone(987.77, 0.07, 0.18, 0.06);
+  }
+
+  function reducedMotion() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function burst(cell, color) {
+    if (!cell || reducedMotion()) return;
+    for (var i = 0; i < 7; i++) {
+      var p = document.createElement("span");
+      p.className = "burst-p";
+      var ang = (Math.PI * 2 * i) / 7 + Math.random() * 0.5;
+      var dist = 18 + Math.random() * 14;
+      p.style.setProperty("--dx", Math.round(Math.cos(ang) * dist) + "px");
+      p.style.setProperty("--dy", Math.round(Math.sin(ang) * dist) + "px");
+      p.style.setProperty("--burst", color || "#0f766e");
+      cell.appendChild(p);
+      (function (node) { setTimeout(function () { node.remove(); }, 550); })(p);
+    }
+  }
+
+  function popCell(cell) {
+    if (!cell || reducedMotion()) return;
+    cell.classList.remove("pop");
+    void cell.offsetWidth;
+    cell.classList.add("pop");
+  }
+
+  /* ---- undo toast ---- */
+
+  var undoSnapshot = null;
+  var toastTimer = null;
+
+  function captureUndo() {
+    try { undoSnapshot = JSON.parse(JSON.stringify(state.days)); }
+    catch (e) { undoSnapshot = null; }
+  }
+
+  function showToast(text) {
+    var toast = $("#toast");
+    if (!toast) return;
+    $("#toast-text").textContent = text;
+    toast.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 5000);
+  }
+
+  function hideToast() {
+    var toast = $("#toast");
+    if (toast) toast.hidden = true;
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+  }
+
+  function doUndo() {
+    if (!undoSnapshot) { hideToast(); return; }
+    state.days = undoSnapshot;
+    undoSnapshot = null;
+    save();
+    renderYear();
+    renderThreads();
+    hideToast();
+  }
+
+  /* ---- painting one day, without rebuilding the whole year ---- */
+
+  function refreshCell(key) {
+    var btn = document.querySelector('.cell.day[data-key="' + key + '"]');
+    if (!btn) return null;
+    var entry = state.days[key];
+    btn.classList.remove("rest", "painted", "has-thread", "has-note");
+    btn.style.removeProperty("--dot");
+    var color = null;
+    if (entry && entry.rest) btn.classList.add("rest");
+    if (entry && entry.thread && threadById(entry.thread)) {
+      var t = threadById(entry.thread);
+      color = t.color;
+      btn.style.setProperty("--dot", color);
+      btn.classList.add("painted", "has-thread");
+    }
+    if (entry && entry.note) btn.classList.add("has-note");
+    btn.setAttribute("aria-label", prettyDate(key) + (entry ? " — has an entry" : ""));
+    return { btn: btn, color: color };
+  }
+
+  function updateThreadCounts() {
+    document.querySelectorAll("#threads .thread[data-thread]").forEach(function (chip) {
+      var id = chip.dataset.thread;
+      var n = Object.keys(state.days).filter(function (k) {
+        return state.days[k] && state.days[k].thread === id;
+      }).length;
+      var c = chip.querySelector(".count");
+      if (c) c.textContent = n ? String(n) : "";
+    });
+  }
+
+  function paintKey(key) {
+    if (!state.paint) return false;
+    var cur = state.days[key] || {};
+    if (state.paint === "rest") {
+      state.days[key] = { note: cur.note || "", thread: cur.thread || "", rest: true };
+    } else {
+      state.days[key] = { note: cur.note || "", thread: state.paint, rest: false };
+    }
+    save();
+    var r = refreshCell(key);
+    updateThreadCounts();
+    if (r) {
+      popCell(r.btn);
+      burst(r.btn, r.color || "#9ca3af");
+    }
+    playPaintSound(state.paint);
+    buzz(10);
+    if (key === formatKey(new Date())) renderTodayCard();
+    return true;
   }
 
   /* ---- day sheet ---- */
@@ -468,6 +712,8 @@
 
   function saveSheet(remove) {
     if (!sheetKey) return;
+    var label = prettyDate(sheetKey);
+    if (remove) captureUndo();
     if (remove) {
       delete state.days[sheetKey];
     } else {
@@ -481,6 +727,7 @@
     renderYear();
     renderThreads();
     closeSheet();
+    if (remove) showToast("Cleared " + label);
   }
 
   /* ---- thread rail / paint ---- */
@@ -542,6 +789,7 @@
   }
 
   function buzz(ms) {
+    if (state.settings.haptics === false) return;
     try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* ignore */ }
   }
 
@@ -589,6 +837,11 @@
     var host = $("#month-strip");
     if (!host) return;
     host.innerHTML = "";
+    var todayChip = el("button", "month-chip today-chip", "Today");
+    todayChip.type = "button";
+    todayChip.setAttribute("aria-label", "Jump to today");
+    todayChip.addEventListener("click", scrollToToday);
+    host.appendChild(todayChip);
     MONTHS.forEach(function (name, mi) {
       var b = el("button", "month-chip", MON3[mi]);
       b.type = "button";
@@ -663,6 +916,8 @@
     });
     $("#mode-note").textContent = modeNote(s.mode);
     $("#notify-state").textContent = notifyState();
+    var snd = $("#set-sound"); if (snd) snd.checked = s.sound !== false;
+    var hap = $("#set-haptics"); if (hap) hap.checked = s.haptics !== false;
   }
 
   function modeNote(mode) {
@@ -691,10 +946,13 @@
   function renderReminder(picks, reason) {
     var list = $("#rem-options");
     list.innerHTML = "";
-    picks.forEach(function (t) {
-      var a = t.actions[randomInt(t.actions.length)];
+    var actions = picks.map(function (t) { return t.actions[randomInt(t.actions.length)]; });
+    actions = ensureTinyOption(picks, actions); // always one tiny (<~15 min) option
+    picks.forEach(function (t, i) {
+      var a = actions[i];
       var li = el("li", "opt");
       li.style.setProperty("--c", t.color);
+      li.style.animationDelay = (i * 60) + "ms";
       var btn = el("button", "opt-btn");
       btn.type = "button";
       btn.appendChild(el("span", "opt-thread", t.name));
@@ -703,7 +961,10 @@
       btn.addEventListener("click", function () {
         // Choosing only paints nothing — it just acknowledges. No tracking.
         li.classList.add("chosen");
-        setTimeout(hideReminder, 260);
+        burst(btn, t.color);
+        playPickSound();
+        buzz(14);
+        setTimeout(hideReminder, 420);
       });
       li.appendChild(btn);
       list.appendChild(li);
@@ -752,6 +1013,96 @@
     }
   }
 
+  /* ---- search ---- */
+
+  function openSearch() {
+    var box = $("#search");
+    if (!box) return;
+    box.hidden = false;
+    $(".scrim").hidden = false;
+    renderSearchResults($("#search-input").value || "");
+    var input = $("#search-input");
+    if (input) input.focus();
+  }
+
+  function closeSearch() {
+    var box = $("#search");
+    if (box) box.hidden = true;
+    if ($("#sheet").hidden) $(".scrim").hidden = true;
+  }
+
+  function searchMatches(entry, q) {
+    if (!entry) return false;
+    if (!q) return true;
+    var hay = ((entry.note || "") + " " +
+      (entry.thread && threadById(entry.thread) ? threadById(entry.thread).name : "") + " " +
+      (entry.rest ? "rest free" : "")).toLowerCase();
+    return hay.indexOf(q) !== -1;
+  }
+
+  function renderSearchResults(raw) {
+    var list = $("#search-results");
+    var empty = $("#search-empty");
+    if (!list) return;
+    var q = String(raw || "").trim().toLowerCase();
+    var keys = Object.keys(state.days).filter(function (k) { return state.days[k]; }).sort();
+    var matched = keys.filter(function (k) { return searchMatches(state.days[k], q); });
+    if (!q) matched = matched.slice(-8).reverse(); // recent first when idle
+    else matched = matched.slice(0, 30);
+
+    list.innerHTML = "";
+    matched.forEach(function (key) {
+      var entry = state.days[key];
+      var li = document.createElement("li");
+      var b = el("button", "search-item");
+      b.type = "button";
+      b.appendChild(el("strong", null, prettyDate(key)));
+      var meta = el("span", "meta");
+      var label = entry.rest ? "Rest day"
+        : (entry.thread && threadById(entry.thread) ? threadById(entry.thread).name : "Note");
+      var text = label + (entry.note ? " — " + truncate(entry.note, 60) : "");
+      if (entry.thread && threadById(entry.thread)) {
+        var dot = el("span", "today-dot");
+        dot.style.setProperty("--c", threadById(entry.thread).color);
+        meta.appendChild(dot);
+      }
+      meta.appendChild(document.createTextNode(text));
+      b.appendChild(meta);
+      b.addEventListener("click", function () { jumpToDay(key); });
+      li.appendChild(b);
+      list.appendChild(li);
+    });
+
+    if (!empty) return;
+    if (!matched.length) {
+      empty.textContent = !q
+        ? (keys.length ? "Nothing marked yet."
+                       : "Nothing marked yet. Paint a day or write a note, then find it here.")
+        : "No matches. Try a thread name, or a word from a note.";
+    } else {
+      empty.textContent = !q ? "Recent marks on your year." : "";
+    }
+  }
+
+  function jumpToDay(key) {
+    closeSearch();
+    var y = parseInt(key.split("-")[0], 10);
+    var m = parseInt(key.split("-")[1], 10) - 1;
+    if (y !== state.year) setYear(y);
+    var run = function () {
+      scrollToMonth(m);
+      var cell = document.querySelector('.cell.day[data-key="' + key + '"]');
+      if (cell) {
+        cell.classList.remove("flash");
+        void cell.offsetWidth;
+        cell.classList.add("flash");
+        setTimeout(function () { cell.classList.remove("flash"); }, 2100);
+      }
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(run);
+    else setTimeout(run, 30);
+  }
+
   /* ---- downloads ---- */
 
   function download(name, text, mime) {
@@ -773,27 +1124,65 @@
     renderThreads();
     renderSettings();
 
+    var suppressClickUntil = 0;
+    var dragKeys = null;
+    var dragFirstKey = null;
+
+    function markedToastText(key) {
+      var d = keyToDate(key);
+      var label = state.paint === "rest" ? "rest"
+        : ((threadById(state.paint) || {}).name || "a thread");
+      return "Marked " + label + " · " + MON3[d.getMonth()] + " " + d.getDate();
+    }
+
     $("#year").addEventListener("click", function (ev) {
+      if (Date.now() < suppressClickUntil) return; // the tap was a drag-paint
       var btn = ev.target.closest(".cell.day");
       if (!btn) return;
       var key = btn.dataset.key;
       if (state.paint) {
-        if (state.paint === "rest") {
-          var cur = state.days[key] || {};
-          state.days[key] = { note: cur.note || "", thread: cur.thread || "", rest: true };
-        } else {
-          var cur2 = state.days[key] || {};
-          state.days[key] = { note: cur2.note || "", thread: state.paint, rest: false };
-        }
-        save();
-        renderYear();
-        renderThreads();
+        captureUndo();
+        if (paintKey(key)) showToast(markedToastText(key));
       } else {
         openSheet(key);
       }
     });
 
-    $(".scrim").addEventListener("click", closeSheet);
+    /* Drag-paint: while a thread is active, sliding across days paints them
+       (and plays their notes). Touch-action:none in painting mode keeps the
+       finger from scrolling instead — Done in the tray brings scrolling back. */
+    $("#year").addEventListener("pointerdown", function (e) {
+      if (!state.paint) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      var btn = e.target.closest ? e.target.closest(".cell.day") : null;
+      if (!btn) return;
+      captureUndo();
+      dragKeys = new Set();
+      dragFirstKey = btn.dataset.key;
+      dragKeys.add(btn.dataset.key);
+      paintKey(btn.dataset.key);
+    });
+    window.addEventListener("pointermove", function (e) {
+      if (!dragKeys) return;
+      var under = document.elementFromPoint(e.clientX, e.clientY);
+      var btn = under && under.closest ? under.closest(".cell.day") : null;
+      if (!btn || dragKeys.has(btn.dataset.key)) return;
+      dragKeys.add(btn.dataset.key);
+      paintKey(btn.dataset.key);
+    }, { passive: true });
+    function endDrag() {
+      if (!dragKeys) return;
+      var n = dragKeys.size;
+      var first = dragFirstKey;
+      dragKeys = null; dragFirstKey = null;
+      suppressClickUntil = Date.now() + 350;
+      if (n > 1) showToast("Painted " + n + " days");
+      else if (first) showToast(markedToastText(first));
+    }
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+
+    $(".scrim").addEventListener("click", function () { closeSheet(); closeSearch(); });
     $("#sheet-close").addEventListener("click", closeSheet);
     $("#sheet-save").addEventListener("click", function () { saveSheet(false); });
     $("#sheet-delete").addEventListener("click", function () { saveSheet(true); });
@@ -840,7 +1229,27 @@
     document.querySelectorAll(".btn-options-action").forEach(function (b) {
       b.addEventListener("click", function () { showReminder("You asked"); });
     });
-    $("#btn-today").addEventListener("click", scrollToToday);
+    $("#btn-search").addEventListener("click", openSearch);
+    $("#search-close").addEventListener("click", closeSearch);
+    $("#search-input").addEventListener("input", function () { renderSearchResults(this.value); });
+    $("#toast-undo").addEventListener("click", doUndo);
+    $("#toast-close").addEventListener("click", function () { hideToast(); });
+    $("#today-card").addEventListener("click", function (ev) {
+      if (ev.target.closest("#today-options")) { showReminder("You asked"); return; }
+      if (ev.target.closest("#today-open")) {
+        var now = new Date();
+        if (state.year !== now.getFullYear()) scrollToToday();
+        else openSheet(formatKey(now));
+      }
+    });
+    $("#set-sound").addEventListener("change", function () {
+      state.settings.sound = this.checked; save();
+      if (this.checked) playPickSound();
+    });
+    $("#set-haptics").addEventListener("change", function () {
+      state.settings.haptics = this.checked; save();
+      if (this.checked) buzz(16);
+    });
     $("#btn-paint-done").addEventListener("click", function () {
       state.paint = null;
       save();
@@ -848,11 +1257,19 @@
       document.body.classList.remove("painting");
     });
     document.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape") return;
-      closeSheet();
-      hideReminder();
-      var d = $("#data-drawer");
-      if (d && !d.hidden) { d.hidden = true; $("#btn-data").textContent = "Data"; }
+      if (e.key === "Escape") {
+        closeSheet();
+        closeSearch();
+        hideReminder();
+        var d = $("#data-drawer");
+        if (d && !d.hidden) { d.hidden = true; $("#btn-data").textContent = "Data"; }
+        return;
+      }
+      var tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "/") { e.preventDefault(); openSearch(); }
+      else if (e.key === "o" || e.key === "O") showReminder("You asked");
+      else if (e.key === ".") scrollToToday();
     });
     $("#rem-again").addEventListener("click", function () { showReminder("Three more"); });
     $("#rem-none").addEventListener("click", hideReminder);
@@ -878,10 +1295,12 @@
         try {
           var incoming = JSON.parse(String(r.result));
           if (!incoming || typeof incoming !== "object" || !incoming.days) throw new Error("not a backup");
+          captureUndo();
           state.days = incoming.days;
           if (incoming.settings) state.settings = Object.assign(state.settings, incoming.settings);
           save(); renderYear(); renderThreads(); renderSettings();
           $("#import-note").textContent = "Imported.";
+          showToast("Backup imported");
         } catch (e) {
           $("#import-note").textContent = "That file didn't look like a backup.";
         }
@@ -909,8 +1328,10 @@
     });
     $("#clear-all").addEventListener("click", function () {
       if (!confirm("Delete every day entry on this device? Backups are not automatic.")) return;
+      captureUndo();
       state.days = {};
       save(); renderYear(); renderThreads();
+      showToast("Every entry deleted");
     });
 
     setInterval(reminderTick, 20000);

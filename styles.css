@@ -138,6 +138,7 @@ button.danger { border-color: #e6c9c6; color: var(--danger); }
 }
 .month-chip.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .jump-chip { border-style: dashed; }
+.today-chip { border-color: var(--accent); color: var(--accent); font-weight: 650; }
 
 /* ---------------- data drawer ---------------- */
 
@@ -165,6 +166,32 @@ button.danger { border-color: #e6c9c6; color: var(--danger); }
   text-align: center;
 }
 .file-btn input { display: none; }
+
+/* ---------------- today card ---------------- */
+
+.today-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.today-title { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.today-sub { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+.today-dot {
+  display: inline-block;
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  background: var(--c, var(--accent));
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.today-actions { display: flex; gap: 8px; margin-left: auto; }
+.today-actions button { min-height: 48px; padding: 0 16px; border-radius: 999px; font-weight: 600; }
 
 /* ---------------- layout & year ---------------- */
 
@@ -213,6 +240,7 @@ button.danger { border-color: #e6c9c6; color: var(--danger); }
   position: relative;
   aspect-ratio: 1 / 1;
   min-height: 44px; /* holds the 44px floor even on a 320px-wide phone */
+  transition: transform .12s ease, background .15s ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -229,6 +257,35 @@ button.danger { border-color: #e6c9c6; color: var(--danger); }
 .day .num { position: relative; z-index: 1; }
 
 .day.today { box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 650; }
+
+button.day:active { transform: scale(.92); }
+
+/* Weekend tint — under thread/rest colours so painted days still win. */
+.day.weekend { background: #f6f6f3; }
+
+/* The satisfying pop when a day is painted. */
+.day.pop { animation: pop .32s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes pop {
+  0% { transform: scale(.8); }
+  55% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+/* Little burst of thread-coloured sparks on paint / pick. */
+.burst-p {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 6px; height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--burst, var(--accent));
+  pointer-events: none;
+  z-index: 3;
+  animation: burstFly .5s ease-out forwards;
+}
+@keyframes burstFly {
+  to { transform: translate(var(--dx), var(--dy)) scale(.3); opacity: 0; }
+}
 
 .day.has-thread { background: color-mix(in srgb, var(--dot) 12%, #fff); }
 .day.has-thread .num { color: var(--dot); font-weight: 600; }
@@ -261,6 +318,15 @@ button.danger { border-color: #e6c9c6; color: var(--danger); }
 }
 
 body.painting .cell.day { cursor: crosshair; }
+
+/* While painting, a drag paints instead of scrolling (like a drawing app).
+   The tray's Done button is the way back to scrolling. */
+body.painting .year {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 
 /* ---------------- rail panels (in-flow below the year on a phone) ---------------- */
 
@@ -405,7 +471,10 @@ select, input[type="time"] {
   animation: fade .16s ease;
 }
 @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
-@keyframes rise { from { transform: translateY(20px); opacity: 0 } to { transform: none; opacity: 1 } }
+@keyframes rise {
+  from { transform: translateY(24px) scale(.99); opacity: 0 }
+  to { transform: none; opacity: 1 }
+}
 
 .grab {
   display: block;
@@ -415,7 +484,7 @@ select, input[type="time"] {
   margin: 0 auto 12px;
 }
 
-.sheet, .reminder {
+.sheet, .reminder, .search-sheet {
   position: fixed;
   z-index: 41;
   left: 0; right: 0; bottom: 0;
@@ -429,12 +498,12 @@ select, input[type="time"] {
   border-radius: 20px 20px 0 0;
   box-shadow: var(--shadow);
   padding: 12px 18px calc(18px + env(safe-area-inset-bottom));
-  animation: rise .2s ease;
+  animation: rise .24s cubic-bezier(.32, .72, .35, 1);
 }
 .reminder { z-index: 45; }
 
-.sheet header, .reminder header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
-.sheet h3 { margin: 0; font-size: 18px; }
+.sheet header, .reminder header, .search-sheet header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
+.sheet h3, .search-sheet h3 { margin: 0; font-size: 18px; }
 .icon {
   flex: 0 0 auto;
   width: 44px; height: 44px; min-height: 44px;
@@ -468,7 +537,14 @@ select, input[type="time"] {
 
 #rem-options { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 
+.opt { animation: optIn .28s cubic-bezier(.32, .72, .35, 1) both; }
+@keyframes optIn {
+  from { opacity: 0; transform: translateY(8px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+
 .opt-btn {
+  position: relative;
   width: 100%;
   min-height: 64px;
   text-align: left;
@@ -495,6 +571,65 @@ select, input[type="time"] {
 .reminder footer button { flex: 1; min-height: 52px; }
 .reminder footer .primary { font-weight: 600; }
 #rem-again { border-color: var(--line); }
+
+/* ---------------- search sheet ---------------- */
+
+.search-input {
+  width: 100%;
+  min-height: 52px;
+  font-size: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  margin-bottom: 12px;
+}
+.search-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.search-item {
+  width: 100%;
+  min-height: 56px;
+  text-align: left;
+  display: block;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+.search-item strong { display: block; font-size: 15px; font-weight: 650; }
+.search-item .meta { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.search-empty { margin: 4px 0 0; }
+
+/* ---------------- undo toast ---------------- */
+
+.toast {
+  position: fixed;
+  z-index: 60;
+  left: 12px; right: 12px;
+  bottom: calc(88px + env(safe-area-inset-bottom)); /* floats above the paint tray */
+  max-width: 500px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--ink);
+  color: #fff;
+  border-radius: 999px;
+  padding: 6px 6px 6px 18px;
+  box-shadow: var(--shadow);
+  animation: rise .2s cubic-bezier(.32, .72, .35, 1);
+}
+.toast span { flex: 1; font-size: 14px; }
+.toast-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 0;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 650;
+}
+.toast .toast-x { color: #fff; }
+
+.feel-check { min-height: 48px; font-size: 15px; }
 
 /* ---------------- footer ---------------- */
 
@@ -525,16 +660,19 @@ select, input[type="time"] {
   .layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 340px;
-    gap: 24px;
+    grid-template-areas: "today rail" "year rail";
+    gap: 14px 24px;
     padding: 22px 20px 44px;
     align-items: start;
     max-width: 1440px;
     margin: 0 auto;
   }
 
-  .year { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .today-card { grid-area: today; margin-bottom: 0; }
+  .year { grid-area: year; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   .rail {
+    grid-area: rail;
     position: sticky;
     top: calc(var(--sticky-h) + env(safe-area-inset-top) + 14px);
     display: grid;
@@ -575,7 +713,7 @@ select, input[type="time"] {
 
   .grab { display: none; }
 
-  .sheet, .reminder {
+  .sheet, .reminder, .search-sheet {
     left: auto; right: 20px; bottom: 20px;
     width: min(400px, calc(100vw - 40px));
     max-height: calc(100dvh - 40px);
@@ -584,6 +722,13 @@ select, input[type="time"] {
     padding: 16px;
   }
   .sheet { width: min(390px, calc(100vw - 40px)); }
+  .search-sheet { width: min(480px, calc(100vw - 40px)); }
+
+  .toast {
+    left: auto; right: 20px;
+    bottom: 20px;
+    margin: 0;
+  }
   .sheet-row { flex-direction: row; align-items: flex-end; gap: 12px; }
   .sheet-row > div { flex: 1; }
   .check { min-height: 48px; padding-bottom: 0; }
@@ -605,4 +750,6 @@ select, input[type="time"] {
   .layout { display: block; padding: 0; }
   .year { grid-template-columns: repeat(3, 1fr); }
   .cell { min-height: 0; font-size: 11.5px; }
+}
+e: 11.5px; }
 }

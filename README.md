@@ -12,7 +12,7 @@ engine that never tells you what today's work is.
 | `index.html` | the page |
 | `styles.css` | styling, responsive, printable |
 | `app.js` | calendar maths, painting, reminders, `.ics` export |
-| `test.js` | 18 node checks on the non-DOM logic (`node test.js`) |
+| `test.js` | 21 node checks on the non-DOM logic (`node test.js`) |
 
 No dependencies, no build step, no network calls, no analytics.
 
@@ -41,6 +41,30 @@ The base design is a phone screen; tablet and desktop are enhancements layered o
   on a phone (floating cards on desktop), with safe-area padding for notch/home-indicator.
 - **Thumb-sized targets**: everything tappable is ≥44px (primary actions 48px+),
   inputs are 16px type so iOS doesn't auto-zoom, day cells keep a 44px floor at 320px wide.
+
+## Little things that feel good
+
+Delight, without duties — nothing here counts, streaks, or percentages anything.
+
+- **Drag-paint:** with a thread active, slide across days and they paint as you go.
+  **Done** in the tray (or tapping the thread again) returns to scrolling.
+- **Painting plays a note** — each thread has its own pitch in a pentatonic scale, so
+  drag-painting a week is a little glissando. A burst of thread-coloured sparks and a
+  springy pop land with every day. Sound and vibration are both toggleable
+  (Reminders → *Feel*), and both respect `prefers-reduced-motion` where it counts.
+- **Undo toast:** painting, clearing a day, importing a backup, or even *Delete every
+  entry* can all be undone from the toast that floats above the tray.
+- **Today card:** a quiet card at the top of the year — today's date, how today is
+  marked (if it is), and one-tap *Open today* / *Give me options*. The month strip
+  also starts with a **Today** chip.
+- **Search:** the magnifier (or `/` on desktop) finds days by note text or thread name;
+  tapping a result jumps there and pulses the cell. With nothing typed it lists your
+  most recent marks.
+- **Always one tiny option:** every reminder card is guaranteed to include something
+  doable in ~15 minutes or less, whatever else is on it — so there is always a door
+  sized to the energy you actually have.
+- **Keyboard:** `/` search · `o` options · `.` today · `Esc` closes things.
+- Weekend days carry a faint tint; picking an option plays two soft notes and a sparkle.
 
 ## Reminders — four modes, none of them a schedule
 

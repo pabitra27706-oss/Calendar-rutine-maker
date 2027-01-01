@@ -26,8 +26,10 @@
     </div>
 
     <div class="topactions">
-      <button type="button" class="today-btn" id="btn-today">Today</button>
       <button type="button" class="primary btn-options-action btn-options-top" id="btn-options">Give me options</button>
+      <button type="button" id="btn-search" aria-label="Search notes">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="16.5" y1="16.5" x2="21" y2="21"></line></svg>
+      </button>
       <button type="button" id="btn-data">Data</button>
     </div>
   </header>
@@ -69,6 +71,8 @@
 </div>
 
 <main class="layout">
+
+  <section class="today-card" id="today-card" aria-label="Today"></section>
 
   <section class="year" id="year" aria-label="Year calendar"></section>
 
@@ -138,6 +142,16 @@
         </div>
       </div>
 
+      <div class="field">
+        <label>Feel</label>
+        <label class="check feel-check">
+          <input type="checkbox" id="set-sound" checked> Little sounds when I paint or pick
+        </label>
+        <label class="check feel-check">
+          <input type="checkbox" id="set-haptics" checked> Tiny vibrations on this device
+        </label>
+      </div>
+
       <p class="notify-state" id="notify-state"></p>
       <p class="panel-note small">
         A closed web page cannot wake you. For reminders that arrive when the page is shut,
@@ -182,6 +196,25 @@
     <button type="button" class="ghost" id="sheet-delete">Clear this day</button>
     <button type="button" class="primary" id="sheet-save">Save</button>
   </div>
+</div>
+
+<!-- search sheet -->
+<div class="search-sheet" id="search" hidden role="dialog" aria-modal="true" aria-labelledby="search-title">
+  <span class="grab" aria-hidden="true"></span>
+  <header>
+    <h3 id="search-title">Search</h3>
+    <button type="button" class="icon" id="search-close" aria-label="Close search">×</button>
+  </header>
+  <input type="search" id="search-input" class="search-input" placeholder="Search notes and threads…" aria-label="Search notes and threads" autocomplete="off">
+  <ul class="search-results" id="search-results"></ul>
+  <p class="search-empty panel-note" id="search-empty"></p>
+</div>
+
+<!-- undo toast -->
+<div class="toast" id="toast" hidden role="status">
+  <span id="toast-text"></span>
+  <button type="button" class="toast-btn" id="toast-undo">Undo</button>
+  <button type="button" class="icon toast-x" id="toast-close" aria-label="Dismiss">×</button>
 </div>
 
 <!-- reminder card -->
